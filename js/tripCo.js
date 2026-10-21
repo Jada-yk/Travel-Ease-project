@@ -2365,9 +2365,142 @@ document.addEventListener("DOMContentLoaded", () => {
     );
   }
 
+  function detectTopSearchCategory(term) {
+    const t = term.toLowerCase();
+
+    if (/\b(attraction|attractions|tour|tours|things to do|park|museum|beach|zoo|falls|waterfall|resort)\b/.test(t)) {
+      return "Attractions & Tours";
+    }
+
+    if (/\b(car|cars|car rental|rental|taxi|drive|driver)\b/.test(t)) {
+      return "Cars";
+    }
+
+    if (/\b(flight|flights|fly|airline|airport)\b/.test(t)) {
+      return "Flights";
+    }
+
+    return "Hotels & Homes";
+  }
+
+  /* remove the category words so "lagos attractions" becomes "lagos" */
+  function cleanTopSearchTerm(term) {
+    return term
+      .replace(/\b(hotels?|attractions?|tours?|cars?|car rental|rental|flights?|things to do)\b/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  /* =========================================================
+     DESTINATION MATCHING FOR THE TOP SEARCH BAR
+     A search only goes ahead when the typed place really exists
+     for that category - nonsense shows "no results" instead of
+     quietly falling back to Lagos.
+     ========================================================= */
+
+  /* cities / areas people type -> the state the listings use */
+  const PLACE_ALIASES = {
+    abuja: "FCT Abuja",
+    fct: "FCT Abuja",
+    "port harcourt": "Rivers",
+    ph: "Rivers",
+    ibadan: "Oyo",
+    "benin city": "Edo",
+    benin: "Edo",
+    uyo: "Akwa Ibom",
+    owerri: "Imo",
+    calabar: "Cross River",
+    jos: "Plateau",
+    warri: "Delta",
+    asaba: "Delta",
+    abeokuta: "Ogun",
+    akure: "Ondo",
+    ilorin: "Kwara",
+    maiduguri: "Borno",
+    lekki: "Lagos",
+    ikeja: "Lagos",
+    ikoyi: "Lagos",
+    "victoria island": "Lagos",
+  };
+
+  function normalizeDest(value) {
+    return String(value || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .replace(/\bstate\b/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function prettyDest(name) {
+    return String(name)
+      .split(" ")
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" ")
+      .replace(/^Fct\b/, "FCT");
+  }
+
+  function destinationPool(category) {
+    if (category === "Attractions & Tours") {
+      /* one entry per attraction page (abuja / fct abuja are the same) */
+      const seen = new Set();
+
+      return Object.keys(ATTRACTION_STATE_SLUGS)
+        .filter((key) => {
+          const slug = ATTRACTION_STATE_SLUGS[key];
+          if (seen.has(slug)) return false;
+          seen.add(slug);
+          return true;
+        })
+        .map(prettyDest);
+    }
+
+    if (category === "Cars") return CAR_DESTINATIONS;
+
+    if (category === "Flights") {
+      return [
+        ...FLIGHT_DOMESTIC_DESTINATIONS,
+        ...FLIGHT_INTERNATIONAL_DESTINATIONS,
+      ];
+    }
+
+    return HOTEL_DESTINATIONS;
+  }
+
+  /* every real destination the typed text could mean ([] = nothing) */
+  function findDestinations(category, term) {
+    const key = normalizeDest(term);
+
+    if (key.length < 2) return [];
+
+    const pool = destinationPool(category);
+
+    const sameName = (name) =>
+      normalizeDest(name) === key ||
+      normalizeDest(name.split(",")[0]) === key;
+
+    const exact = pool.find(sameName);
+
+    if (exact) return [exact];
+
+    const alias = PLACE_ALIASES[key];
+
+    if (alias) {
+      const target = normalizeDest(alias);
+      const viaAlias = pool.find(
+        (name) =>
+          normalizeDest(name) === target ||
+          normalizeDest(name.split(",")[0]) === target
+      );
+
+      if (viaAlias) return [viaAlias];
+    }
+
+    return pool.filter((name) => normalizeDest(name).includes(key));
+  }
+
   function performTopSearch() {
-    const searchTerm =
-      topSearchInput.value.trim();
+    const searchTerm = topSearchInput.value.trim();
 
     if (!searchTerm) {
       showNotification(
@@ -2381,7 +2514,63 @@ document.addEventListener("DOMContentLoaded", () => {
 
     removeTopSearchSuggestions();
 
-    navigateToSearch("Hotels & Homes", searchTerm);
+    const category = detectTopSearchCategory(searchTerm);
+    const place = cleanTopSearchTerm(searchTerm);
+
+    if (!place) {
+      showNotification(
+        "Add a place to your search, for example \"Lagos hotels\"."
+      );
+      return;
+    }
+
+    const matches = findDestinations(category, place);
+
+    if (matches.length === 0) {
+      showTopSearchNoResults(searchTerm);
+      showNotification(`No results found for "${searchTerm}".`);
+      return;
+    }
+
+    if (matches.length > 1) {
+      /* e.g. "ka" -> Kaduna, Kano, Katsina: let them pick */
+      showTopSearchSuggestions(searchTerm);
+      return;
+    }
+
+    navigateToSearch(category, matches[0]);
+  }
+
+  function showTopSearchNoResults(searchTerm) {
+    removeTopSearchSuggestions();
+
+    const searchBox = document.querySelector(".search-small");
+
+    if (!searchBox) return;
+
+    const container = document.createElement("div");
+
+    container.className = "top-search-results";
+
+    container.innerHTML = `
+      <div
+        class="top-search-result no-results"
+        style="display:flex;align-items:center;gap:12px;padding:14px 16px;cursor:default;"
+      >
+        <i class="fa-solid fa-circle-exclamation"></i>
+
+        <span>
+          <strong>No results found for "${escapeHTML(searchTerm)}"</strong>
+
+          <small style="display:block;">
+            That place doesn't exist on Travel Ease. Try a Nigerian
+            state or city, like Lagos, Abuja or Rivers.
+          </small>
+        </span>
+      </div>
+    `;
+
+    searchBox.appendChild(container);
   }
 
   function showTopSearchSuggestions(searchTerm) {
@@ -2394,26 +2583,58 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (!searchBox) return;
 
-    const suggestions = [
-      {
-        destination: searchTerm,
-        label: searchTerm,
-        type: "Hotels & Homes",
+    const category = detectTopSearchCategory(searchTerm);
+    const typed = cleanTopSearchTerm(searchTerm);
+
+    /* only category words typed so far ("hotels") - nothing to match */
+    if (!typed || normalizeDest(typed).length < 2) return;
+
+    const matches = findDestinations(category, typed);
+
+    if (matches.length === 0) {
+      showTopSearchNoResults(searchTerm);
+      return;
+    }
+
+    let suggestions;
+
+    if (matches.length === 1) {
+      const place = matches[0];
+
+      suggestions = [
+        {
+          destination: place,
+          label: place,
+          type: category,
+          icon: "fa-location-dot",
+        },
+      ];
+
+      if (category === "Hotels & Homes") {
+        suggestions.push({
+          destination: place,
+          label: `${place} hotels`,
+          type: "Hotels & Homes",
+          icon: "fa-bed",
+        });
+
+        if (findDestinations("Attractions & Tours", place).length === 1) {
+          suggestions.push({
+            destination: place,
+            label: `${place} attractions`,
+            type: "Attractions & Tours",
+            icon: "fa-ticket",
+          });
+        }
+      }
+    } else {
+      suggestions = matches.slice(0, 6).map((place) => ({
+        destination: place,
+        label: place,
+        type: category,
         icon: "fa-location-dot",
-      },
-      {
-        destination: searchTerm,
-        label: `${searchTerm} hotels`,
-        type: "Hotels & Homes",
-        icon: "fa-bed",
-      },
-      {
-        destination: searchTerm,
-        label: `${searchTerm} attractions`,
-        type: "Attractions & Tours",
-        icon: "fa-ticket",
-      },
-    ];
+      }));
+    }
 
     const container =
       document.createElement("div");

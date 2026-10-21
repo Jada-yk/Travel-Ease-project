@@ -1265,7 +1265,9 @@ document.addEventListener("DOMContentLoaded", () => {
         if (searchResultsTitle) {
             searchResultsTitle.textContent = matches.length
                 ? `${matches.length} hotel${matches.length === 1 ? "" : "s"} found in ${destination}`
-                : `No hotels found in ${destination} yet`;
+                : (NIGERIA_STATES.includes(destination)
+                    ? `No hotels found in ${destination} yet`
+                    : `No results found for "${destination}"`);
         }
 
         searchResultsGrid.innerHTML = "";
@@ -1273,8 +1275,9 @@ document.addEventListener("DOMContentLoaded", () => {
         if (matches.length === 0) {
             const empty = document.createElement("p");
             empty.className = "search-results-empty";
-            empty.textContent =
-                `We don't have listings in ${destination} yet — try Lagos, FCT — Abuja, Rivers, Oyo, Kano, Kaduna, Delta, Enugu, Ogun, Cross River, or Akwa Ibom.`;
+            empty.textContent = NIGERIA_STATES.includes(destination)
+                ? `We don't have listings in ${destination} yet — try Lagos, FCT — Abuja, Rivers, Oyo, Kano, Kaduna, Delta, Enugu, Ogun, Cross River, or Akwa Ibom.`
+                : `No results found for "${destination}". That place doesn't exist on Travel Ease — try a Nigerian state like Lagos, FCT — Abuja, Rivers, Oyo or Kano.`;
             searchResultsGrid.appendChild(empty);
         } else {
             matches.forEach(([slug, hotel]) => {
@@ -1332,7 +1335,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (!cityParam || !locationDropdown) return;
 
-        const target = cityParam.toLowerCase();
+        const target = cityParam.toLowerCase().trim();
+
+        const wordsOf = (text) => text.split(/[^a-z]+/).filter(Boolean);
 
         const option = Array.from(
             locationDropdown.querySelectorAll(".location-option")
@@ -1340,8 +1345,9 @@ document.addEventListener("DOMContentLoaded", () => {
             const label = button.textContent.trim().toLowerCase();
             return (
                 label === target ||
-                label.includes(target) ||
-                target.includes(label)
+                wordsOf(label).includes(target) ||
+                (target.length >= 3 && label.startsWith(target)) ||
+                wordsOf(target).includes(label)
             );
         });
 
@@ -1351,15 +1357,25 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (option) {
             option.click();
+
+            setTimeout(() => {
+                searchBtn?.click();
+
+                if (window.TELoader) {
+                    window.setTimeout(() => window.TELoader.hide(), 300);
+                }
+            }, 150);
+
+            return;
         }
 
-        setTimeout(() => {
-            searchBtn?.click();
+        if (locationValue) locationValue.textContent = cityParam;
 
-            if (window.TELoader) {
-                window.setTimeout(() => window.TELoader.hide(), 300);
-            }
-        }, 150);
+        runHotelSearch(cityParam);
+
+        if (window.TELoader) {
+            window.setTimeout(() => window.TELoader.hide(), 300);
+        }
     }
 
     prefillCityFromQuery();
